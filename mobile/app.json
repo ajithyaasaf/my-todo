@@ -14,7 +14,7 @@
       "enabled": true,
       "checkOnLaunch": "ALWAYS",
       "fallbackToCacheTimeout": 0,
-      "url": "https://u.expo.dev/4ab73d6c-b1fd-4515-97b7-d71a658532f7"
+      "url": "https://u.expo.dev/5b21a360-e955-41ab-80ad-1d7d22d091a0"
     },
     "splash": {
       "image": "./assets/splash-icon.png",
@@ -75,9 +75,9 @@
         }
       },
       "eas": {
-        "projectId": "4ab73d6c-b1fd-4515-97b7-d71a658532f7"
+        "projectId": "5b21a360-e955-41ab-80ad-1d7d22d091a0"
       }
     },
-    "owner": "godivatech"
+    "owner": "ajithkrizz"
   }
 }
