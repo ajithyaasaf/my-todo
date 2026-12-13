@@ -63,9 +63,9 @@ export const DEFAULT_USER_SETTINGS = {
   vibrationEnabled: true,
 };
 
-export async function bootstrapLocalDatabase(): Promise<void> {
-  const now = new Date().toISOString();
+export const DEFAULT_SEED_EPOCH = '1970-01-01T00:00:00.000Z';
 
+export async function bootstrapLocalDatabase(): Promise<void> {
   const subjectCountRows = await db.select({ value: count() }).from(schema.subjects);
   const subjectCount = subjectCountRows[0]?.value ?? 0;
 
@@ -75,8 +75,8 @@ export async function bootstrapLocalDatabase(): Promise<void> {
       .values(
         DEFAULT_SUBJECTS.map((subj) => ({
           ...subj,
-          createdAt: now,
-          updatedAt: now,
+          createdAt: DEFAULT_SEED_EPOCH,
+          updatedAt: DEFAULT_SEED_EPOCH,
           deletedAt: null,
           syncStatus: 'pending' as const,
         }))
@@ -94,7 +94,7 @@ export async function bootstrapLocalDatabase(): Promise<void> {
       .insert(schema.userSettings)
       .values({
         ...DEFAULT_USER_SETTINGS,
-        updatedAt: now,
+        updatedAt: DEFAULT_SEED_EPOCH,
         syncStatus: 'pending',
       })
       .onConflictDoNothing();

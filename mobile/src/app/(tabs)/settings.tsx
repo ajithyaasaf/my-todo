@@ -587,6 +587,9 @@ export default function SettingsScreen() {
 
           <View style={styles.metaRow}>
             <Text style={{ fontSize: 12, color: palette.textMuted }}>
+              Auto-syncs automatically on changes, launch & reconnect
+            </Text>
+            <Text style={{ fontSize: 12, color: palette.textMuted }}>
               Pending unsynced:{' '}
               <Text style={{ fontWeight: '700', color: palette.textPrimary }}>
                 {pendingSyncCount}

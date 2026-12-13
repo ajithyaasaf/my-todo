@@ -1,6 +1,7 @@
 import '../../global.css';
 import React, { useEffect, useRef } from 'react';
 import { ActivityIndicator, AppState, Text, View } from 'react-native';
+import NetInfo from '@react-native-community/netinfo';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Stack } from 'expo-router';
@@ -21,8 +22,10 @@ export default function RootLayout() {
   const hydrateApp = useAppStore((s) => s.hydrateApp);
   const reconcileOnForeground = useAppStore((s) => s.reconcileOnForeground);
   const tickTimer = useAppStore((s) => s.tickTimer);
+  const onNetworkReconnect = useAppStore((s) => s.onNetworkReconnect);
 
   const hydratedRef = useRef(false);
+  const wasConnectedRef = useRef<boolean | null>(null);
 
   useEffect(() => {
     if (success && !hydratedRef.current) {
@@ -40,6 +43,19 @@ export default function RootLayout() {
     });
     return () => subscription.remove();
   }, [reconcileOnForeground]);
+
+  useEffect(() => {
+    const unsub = NetInfo.addEventListener((state) => {
+      const connected = Boolean(
+        state.isConnected && state.isInternetReachable !== false
+      );
+      if (connected && wasConnectedRef.current === false) {
+        onNetworkReconnect();
+      }
+      wasConnectedRef.current = connected;
+    });
+    return () => unsub();
+  }, [onNetworkReconnect]);
 
   useEffect(() => {
     if (activeTimerStatus !== 'running') return;

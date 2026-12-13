@@ -1,3 +1,4 @@
+import NetInfo from '@react-native-community/netinfo';
 import { sql } from 'drizzle-orm';
 import { db } from '../db/client';
 import {
@@ -241,159 +242,205 @@ async function applyPulledRecords(pulled: PulledPayload): Promise<number> {
   return count;
 }
 
+let activeSyncPromise: Promise<SyncRunResult> | null = null;
+
+async function pullFromServer(baseUrl: string, apiKey: string, since: string | null) {
+  const pullUrl = since
+    ? `${baseUrl}/api/sync/pull?since=${encodeURIComponent(since)}`
+    : `${baseUrl}/api/sync/pull`;
+
+  const pullResp = await fetch(pullUrl, {
+    headers: {
+      'x-api-key': apiKey.trim(),
+    },
+  });
+
+  if (!pullResp.ok) {
+    const text = await pullResp.text();
+    throw new Error(`Pull failed (${pullResp.status}): ${text}`);
+  }
+
+  const pullJson = (await pullResp.json()) as PulledPayload;
+  const pulledCount = await applyPulledRecords(pullJson);
+  return { pulledCount, serverTime: pullJson.server_time };
+}
+
+async function pushToServer(baseUrl: string, apiKey: string): Promise<number> {
+  const pending = await getPendingSyncCounts();
+  if (pending.totalCount === 0) return 0;
+
+  const pushBody = {
+    subjects: pending.subjects.map((s) => ({
+      id: s.id,
+      user_id: s.userId,
+      name: s.name,
+      color_hex: s.colorHex,
+      icon: s.icon,
+      is_default: s.isDefault,
+      created_at: s.createdAt,
+      updated_at: s.updatedAt,
+      deleted_at: s.deletedAt,
+    })),
+    tasks: pending.tasks.map((t) => ({
+      id: t.id,
+      user_id: t.userId,
+      subject_id: t.subjectId,
+      title: t.title,
+      notes: t.notes,
+      priority: t.priority,
+      due_date: t.dueDate,
+      estimated_sessions: t.estimatedSessions,
+      completed_sessions: t.completedSessions,
+      is_completed: t.isCompleted,
+      completed_at: t.completedAt,
+      created_at: t.createdAt,
+      updated_at: t.updatedAt,
+      deleted_at: t.deletedAt,
+    })),
+    focus_sessions: pending.focusSessions.map((f) => ({
+      id: f.id,
+      user_id: f.userId,
+      task_id: f.taskId,
+      subject_id: f.subjectId,
+      mode: f.mode,
+      planned_minutes: f.plannedMinutes,
+      actual_seconds: f.actualSeconds,
+      started_at: f.startedAt,
+      ended_at: f.endedAt,
+      status: f.status,
+      note: f.note,
+      created_at: f.createdAt,
+      updated_at: f.updatedAt,
+      deleted_at: f.deletedAt,
+    })),
+    user_settings: pending.userSettings.map((u) => ({
+      id: u.id,
+      user_id: u.userId,
+      default_focus_min: u.defaultFocusMin,
+      short_break_min: u.shortBreakMin,
+      long_break_min: u.longBreakMin,
+      daily_goal_min: u.dailyGoalMin,
+      auto_start_break: u.autoStartBreak,
+      theme_mode: u.themeMode,
+      sound_key: u.soundKey,
+      custom_notif_title: u.customNotifTitle,
+      custom_notif_body: u.customNotifBody,
+      vibration_enabled: u.vibrationEnabled,
+      updated_at: u.updatedAt,
+    })),
+  };
+
+  const pushResp = await fetch(`${baseUrl}/api/sync/push`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': apiKey.trim(),
+    },
+    body: JSON.stringify(pushBody),
+  });
+
+  if (!pushResp.ok) {
+    const text = await pushResp.text();
+    throw new Error(`Push failed (${pushResp.status}): ${text}`);
+  }
+
+  const pushJson = (await pushResp.json()) as {
+    synced: {
+      subjects: string[];
+      tasks: string[];
+      focus_sessions: string[];
+      user_settings: string[];
+    };
+  };
+
+  await markRecordsSynced(pushJson.synced);
+  return (
+    pushJson.synced.subjects.length +
+    pushJson.synced.tasks.length +
+    pushJson.synced.focus_sessions.length +
+    pushJson.synced.user_settings.length
+  );
+}
+
 export async function runTwoWaySync(): Promise<SyncRunResult> {
-  const meta = await getSyncMetadata();
-  const baseUrl = normalizeBaseUrl(meta.apiUrl);
-
-  if (!baseUrl) {
-    return {
-      ok: false,
-      pushedCount: 0,
-      pulledCount: 0,
-      serverTime: new Date().toISOString(),
-      error: 'API URL is empty. Enter your FocusFlow API endpoint in Settings.',
-    };
-  }
-  if (!meta.apiKey.trim()) {
-    return {
-      ok: false,
-      pushedCount: 0,
-      pulledCount: 0,
-      serverTime: new Date().toISOString(),
-      error: 'API Key is empty. Enter your SYNC_API_KEY in Settings.',
-    };
+  if (activeSyncPromise) {
+    return activeSyncPromise;
   }
 
-  try {
-    const pending = await getPendingSyncCounts();
-    let pushedCount = 0;
+  activeSyncPromise = (async () => {
+    const meta = await getSyncMetadata();
+    const baseUrl = normalizeBaseUrl(meta.apiUrl);
 
-    if (pending.totalCount > 0) {
-      const pushBody = {
-        subjects: pending.subjects.map((s) => ({
-          id: s.id,
-          user_id: s.userId,
-          name: s.name,
-          color_hex: s.colorHex,
-          icon: s.icon,
-          is_default: s.isDefault,
-          created_at: s.createdAt,
-          updated_at: s.updatedAt,
-          deleted_at: s.deletedAt,
-        })),
-        tasks: pending.tasks.map((t) => ({
-          id: t.id,
-          user_id: t.userId,
-          subject_id: t.subjectId,
-          title: t.title,
-          notes: t.notes,
-          priority: t.priority,
-          due_date: t.dueDate,
-          estimated_sessions: t.estimatedSessions,
-          completed_sessions: t.completedSessions,
-          is_completed: t.isCompleted,
-          completed_at: t.completedAt,
-          created_at: t.createdAt,
-          updated_at: t.updatedAt,
-          deleted_at: t.deletedAt,
-        })),
-        focus_sessions: pending.focusSessions.map((f) => ({
-          id: f.id,
-          user_id: f.userId,
-          task_id: f.taskId,
-          subject_id: f.subjectId,
-          mode: f.mode,
-          planned_minutes: f.plannedMinutes,
-          actual_seconds: f.actualSeconds,
-          started_at: f.startedAt,
-          ended_at: f.endedAt,
-          status: f.status,
-          note: f.note,
-          created_at: f.createdAt,
-          updated_at: f.updatedAt,
-          deleted_at: f.deletedAt,
-        })),
-        user_settings: pending.userSettings.map((u) => ({
-          id: u.id,
-          user_id: u.userId,
-          default_focus_min: u.defaultFocusMin,
-          short_break_min: u.shortBreakMin,
-          long_break_min: u.longBreakMin,
-          daily_goal_min: u.dailyGoalMin,
-          auto_start_break: u.autoStartBreak,
-          theme_mode: u.themeMode,
-          sound_key: u.soundKey,
-          custom_notif_title: u.customNotifTitle,
-          custom_notif_body: u.customNotifBody,
-          vibration_enabled: u.vibrationEnabled,
-          updated_at: u.updatedAt,
-        })),
+    if (!baseUrl) {
+      return {
+        ok: false,
+        pushedCount: 0,
+        pulledCount: 0,
+        serverTime: new Date().toISOString(),
+        error: 'API URL is empty. Enter your FocusFlow API endpoint in Settings.',
       };
+    }
+    if (!meta.apiKey.trim()) {
+      return {
+        ok: false,
+        pushedCount: 0,
+        pulledCount: 0,
+        serverTime: new Date().toISOString(),
+        error: 'API Key is empty. Enter your SYNC_API_KEY in Settings.',
+      };
+    }
 
-      const pushResp = await fetch(`${baseUrl}/api/sync/push`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': meta.apiKey.trim(),
-        },
-        body: JSON.stringify(pushBody),
-      });
+    const net = await NetInfo.fetch();
+    if (net.isConnected === false) {
+      return {
+        ok: false,
+        pushedCount: 0,
+        pulledCount: 0,
+        serverTime: new Date().toISOString(),
+        error: 'Offline — changes queued locally and will auto-sync online.',
+      };
+    }
 
-      if (!pushResp.ok) {
-        const text = await pushResp.text();
-        throw new Error(`Push failed (${pushResp.status}): ${text}`);
+    try {
+      let pushedCount = 0;
+      let pulledCount = 0;
+      let serverTime = new Date().toISOString();
+
+      if (!meta.lastSyncedAt) {
+        // Fresh install: pull existing cloud records before pushing seeded defaults
+        const pulled = await pullFromServer(baseUrl, meta.apiKey, null);
+        pulledCount = pulled.pulledCount;
+        serverTime = pulled.serverTime;
+        pushedCount = await pushToServer(baseUrl, meta.apiKey);
+      } else {
+        pushedCount = await pushToServer(baseUrl, meta.apiKey);
+        const pulled = await pullFromServer(baseUrl, meta.apiKey, meta.lastSyncedAt);
+        pulledCount = pulled.pulledCount;
+        serverTime = pulled.serverTime;
       }
 
-      const pushJson = (await pushResp.json()) as {
-        synced: {
-          subjects: string[];
-          tasks: string[];
-          focus_sessions: string[];
-          user_settings: string[];
-        };
+      await setSyncMetaValue('last_synced_at', serverTime);
+
+      return {
+        ok: true,
+        pushedCount,
+        pulledCount,
+        serverTime,
       };
-
-      await markRecordsSynced(pushJson.synced);
-      pushedCount =
-        pushJson.synced.subjects.length +
-        pushJson.synced.tasks.length +
-        pushJson.synced.focus_sessions.length +
-        pushJson.synced.user_settings.length;
+    } catch (err) {
+      return {
+        ok: false,
+        pushedCount: 0,
+        pulledCount: 0,
+        serverTime: new Date().toISOString(),
+        error: err instanceof Error ? err.message : 'Sync request failed',
+      };
     }
+  })();
 
-    const pullUrl = meta.lastSyncedAt
-      ? `${baseUrl}/api/sync/pull?since=${encodeURIComponent(meta.lastSyncedAt)}`
-      : `${baseUrl}/api/sync/pull`;
-
-    const pullResp = await fetch(pullUrl, {
-      headers: {
-        'x-api-key': meta.apiKey.trim(),
-      },
-    });
-
-    if (!pullResp.ok) {
-      const text = await pullResp.text();
-      throw new Error(`Pull failed (${pullResp.status}): ${text}`);
-    }
-
-    const pullJson = (await pullResp.json()) as PulledPayload;
-    const pulledCount = await applyPulledRecords(pullJson);
-
-    await setSyncMetaValue('last_synced_at', pullJson.server_time);
-
-    return {
-      ok: true,
-      pushedCount,
-      pulledCount,
-      serverTime: pullJson.server_time,
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      pushedCount: 0,
-      pulledCount: 0,
-      serverTime: new Date().toISOString(),
-      error: err instanceof Error ? err.message : 'Sync request failed',
-    };
+  try {
+    return await activeSyncPromise;
+  } finally {
+    activeSyncPromise = null;
   }
 }

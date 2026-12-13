@@ -151,7 +151,9 @@ interface AppState {
     patch: Partial<Omit<UserSettingsRecord, 'id' | 'userId' | 'updatedAt' | 'syncStatus'>>
   ) => Promise<void>;
   saveSyncCredentials: (apiUrl: string, apiKey: string) => Promise<void>;
-  syncNow: () => Promise<SyncRunResult>;
+  syncNow: (options?: { silent?: boolean }) => Promise<SyncRunResult>;
+  scheduleAutoSync: (delayMs?: number) => void;
+  onNetworkReconnect: () => void;
   seedSampleData: () => Promise<void>;
   clearSampleDataAction: () => Promise<void>;
 }
@@ -165,6 +167,7 @@ const DEFAULT_SNAPSHOT: TimerSnapshot = {
 };
 
 let finalizingLock = false;
+let autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
 export const useAppStore = create<AppState>((set, get) => ({
   isHydrated: false,
@@ -262,6 +265,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
 
     await get().reconcileOnForeground();
+    get().scheduleAutoSync(400);
   },
 
   requestOrOpenNotificationSettings: async () => {
@@ -386,6 +390,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           },
         });
         await get().refreshData();
+        get().scheduleAutoSync(800);
       } finally {
         finalizingLock = false;
       }
@@ -393,6 +398,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     set({ timerSnapshot: snapshot });
+
+    const { pendingSyncCount, lastSyncedAt } = get();
+    const stale =
+      !lastSyncedAt || Date.now() - Date.parse(lastSyncedAt) > 120_000;
+    if (pendingSyncCount > 0 || stale) {
+      get().scheduleAutoSync(1000);
+    }
   },
 
   tickTimer: async () => {
@@ -740,6 +752,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             },
     });
     await get().refreshData();
+    get().scheduleAutoSync(800);
   },
 
   discardFocus: async () => {
@@ -777,26 +790,31 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!get().selectedSubjectId) {
       set({ selectedSubjectId: created.id });
     }
+    get().scheduleAutoSync();
   },
 
   editSubject: async (id, patch) => {
     await updateSubject(id, patch);
     await get().refreshData();
+    get().scheduleAutoSync();
   },
 
   removeSubject: async (id) => {
     await deleteSubject(id);
     await get().refreshData();
+    get().scheduleAutoSync();
   },
 
   addTask: async (input) => {
     await createTask(input);
     await get().refreshData();
+    get().scheduleAutoSync();
   },
 
   editTask: async (id, patch) => {
     await updateTask(id, patch);
     await get().refreshData();
+    get().scheduleAutoSync();
   },
 
   toggleTaskCompletion: async (task) => {
@@ -806,6 +824,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       completedAt: nextCompleted ? new Date().toISOString() : null,
     });
     await get().refreshData();
+    get().scheduleAutoSync();
   },
 
   removeTask: async (id) => {
@@ -814,6 +833,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ selectedTaskId: null });
     }
     await get().refreshData();
+    get().scheduleAutoSync();
   },
 
   logManualSession: async (input) => {
@@ -833,6 +853,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       await incrementTaskSessionCount(input.taskId);
     }
     await get().refreshData();
+    get().scheduleAutoSync();
   },
 
   editFocusSession: async (id, patch) => {
@@ -852,11 +873,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       note: patch.note,
     });
     await get().refreshData();
+    get().scheduleAutoSync();
   },
 
   removeFocusSession: async (id) => {
     await deleteFocusSession(id);
     await get().refreshData();
+    get().scheduleAutoSync();
   },
 
   updateSettings: async (patch) => {
@@ -866,6 +889,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().setSelectedMinutes(patch.defaultFocusMin);
     }
     await get().refreshData();
+    get().scheduleAutoSync();
   },
 
   saveSyncCredentials: async (apiUrl, apiKey) => {
@@ -876,14 +900,40 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ apiUrl: apiUrl.trim(), apiKey: apiKey.trim() });
   },
 
-  syncNow: async () => {
-    set({ isSyncing: true, lastSyncMessage: null });
+  scheduleAutoSync: (delayMs = 1500) => {
+    if (!get().isHydrated) return;
+    if (autoSyncTimer) {
+      clearTimeout(autoSyncTimer);
+    }
+    autoSyncTimer = setTimeout(() => {
+      autoSyncTimer = null;
+      void get().syncNow({ silent: true });
+    }, delayMs);
+  },
+
+  onNetworkReconnect: () => {
+    if (!get().isHydrated) return;
+    if (get().pendingSyncCount > 0 || !get().lastSyncedAt) {
+      get().scheduleAutoSync(500);
+    }
+  },
+
+  syncNow: async (options) => {
+    const silent = options?.silent ?? false;
+    set({
+      isSyncing: true,
+      lastSyncMessage: silent ? get().lastSyncMessage : null,
+    });
     const result = await runTwoWaySync();
     await get().refreshData();
     set({
       isSyncing: false,
       lastSyncMessage: result.ok
-        ? `Synced: ${result.pushedCount} pushed, ${result.pulledCount} pulled`
+        ? result.pushedCount === 0 && result.pulledCount === 0
+          ? 'Up to date'
+          : `Synced: ${result.pushedCount} pushed, ${result.pulledCount} pulled`
+        : silent && result.error?.startsWith('Offline')
+        ? result.error
         : (result.error ?? 'Sync failed'),
     });
     return result;
