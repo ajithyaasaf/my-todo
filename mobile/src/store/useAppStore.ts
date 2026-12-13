@@ -332,72 +332,73 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     const { activeTimer } = get();
-    if (!activeTimer) return;
-    const now = Date.now();
-    const snapshot = computeTimerSnapshot(activeTimer, now);
+    if (activeTimer) {
+      const now = Date.now();
+      const snapshot = computeTimerSnapshot(activeTimer, now);
 
-    if (snapshot.isExpired && !finalizingLock) {
-      finalizingLock = true;
-      try {
-        await cancelScheduledNotification(activeTimer.notificationId);
-        const endedAt = activeTimer.targetEndTime ?? now;
-        const plannedMinutes = Math.max(1, Math.round(activeTimer.plannedSeconds / 60));
+      if (snapshot.isExpired && !finalizingLock) {
+        finalizingLock = true;
+        try {
+          await cancelScheduledNotification(activeTimer.notificationId);
+          const endedAt = activeTimer.targetEndTime ?? now;
+          const plannedMinutes = Math.max(1, Math.round(activeTimer.plannedSeconds / 60));
 
-        await createFocusSession({
-          subjectId: activeTimer.subjectId,
-          taskId: activeTimer.taskId,
-          mode: activeTimer.mode,
-          plannedMinutes,
-          actualSeconds: activeTimer.plannedSeconds,
-          startedAt: activeTimer.startedAt,
-          endedAt,
-          status: 'completed',
-        });
-
-        if (activeTimer.taskId) {
-          await incrementTaskSessionCount(activeTimer.taskId);
-        }
-
-        await clearActiveTimerRecord();
-        const selectedMin = get().selectedMinutes;
-        const { settings, subjects } = get();
-        const isForegroundFreshExpiry =
-          RNAppState.currentState === 'active' && now - endedAt < 5000;
-
-        if (isForegroundFreshExpiry) {
-          const subjName =
-            subjects.find((s) => s.id === activeTimer.subjectId)?.name ?? 'Study';
-          void triggerForegroundCompletionAlert({
-            soundKey: settings.soundKey,
-            vibrationEnabled: settings.vibrationEnabled,
-            titleTemplate: settings.customNotifTitle,
-            bodyTemplate: settings.customNotifBody,
-            durationMinutes: plannedMinutes,
-            subjectName: subjName,
+          await createFocusSession({
+            subjectId: activeTimer.subjectId,
+            taskId: activeTimer.taskId,
+            mode: activeTimer.mode,
+            plannedMinutes,
+            actualSeconds: activeTimer.plannedSeconds,
+            startedAt: activeTimer.startedAt,
+            endedAt,
+            status: 'completed',
           });
+
+          if (activeTimer.taskId) {
+            await incrementTaskSessionCount(activeTimer.taskId);
+          }
+
+          await clearActiveTimerRecord();
+          const selectedMin = get().selectedMinutes;
+          const { settings, subjects } = get();
+          const isForegroundFreshExpiry =
+            RNAppState.currentState === 'active' && now - endedAt < 5000;
+
+          if (isForegroundFreshExpiry) {
+            const subjName =
+              subjects.find((s) => s.id === activeTimer.subjectId)?.name ?? 'Study';
+            void triggerForegroundCompletionAlert({
+              soundKey: settings.soundKey,
+              vibrationEnabled: settings.vibrationEnabled,
+              titleTemplate: settings.customNotifTitle,
+              bodyTemplate: settings.customNotifBody,
+              durationMinutes: plannedMinutes,
+              subjectName: subjName,
+            });
+          }
+
+          set({
+            activeTimer: null,
+            zenMode: false,
+            completionNotice: `Completed ${plannedMinutes}m focus session!`,
+            timerSnapshot: {
+              displaySeconds: selectedMin * 60,
+              elapsedSeconds: 0,
+              remainingSeconds: selectedMin * 60,
+              progress: 0,
+              isExpired: false,
+            },
+          });
+          await get().refreshData();
+          get().scheduleAutoSync(800);
+        } finally {
+          finalizingLock = false;
         }
-
-        set({
-          activeTimer: null,
-          zenMode: false,
-          completionNotice: `Completed ${plannedMinutes}m focus session!`,
-          timerSnapshot: {
-            displaySeconds: selectedMin * 60,
-            elapsedSeconds: 0,
-            remainingSeconds: selectedMin * 60,
-            progress: 0,
-            isExpired: false,
-          },
-        });
-        await get().refreshData();
-        get().scheduleAutoSync(800);
-      } finally {
-        finalizingLock = false;
+        return;
       }
-      return;
-    }
 
-    set({ timerSnapshot: snapshot });
+      set({ timerSnapshot: snapshot });
+    }
 
     const { pendingSyncCount, lastSyncedAt } = get();
     const stale =

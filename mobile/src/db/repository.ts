@@ -406,7 +406,8 @@ export async function seedSample90DayData(): Promise<void> {
       createdAt: nowIso,
       updatedAt: nowIso,
       deletedAt: null,
-      syncStatus: 'pending',
+      // Keep sample utility records strictly local so they never pollute cloud sync
+      syncStatus: 'synced',
     },
     {
       id: `sample-task-2`,
@@ -423,7 +424,7 @@ export async function seedSample90DayData(): Promise<void> {
       createdAt: nowIso,
       updatedAt: nowIso,
       deletedAt: null,
-      syncStatus: 'pending',
+      syncStatus: 'synced',
     },
     {
       id: `sample-task-3`,
@@ -440,7 +441,7 @@ export async function seedSample90DayData(): Promise<void> {
       createdAt: nowIso,
       updatedAt: nowIso,
       deletedAt: null,
-      syncStatus: 'pending',
+      syncStatus: 'synced',
     },
   ];
 
@@ -498,7 +499,7 @@ export async function seedSample90DayData(): Promise<void> {
         createdAt: new Date(endedAt).toISOString(),
         updatedAt: new Date(endedAt).toISOString(),
         deletedAt: null,
-        syncStatus: 'pending',
+        syncStatus: 'synced',
       });
     }
   }

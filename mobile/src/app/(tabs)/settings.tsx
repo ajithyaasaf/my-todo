@@ -48,14 +48,11 @@ export default function SettingsScreen() {
   const subjects = useAppStore((s) => s.subjects);
   const focusSessions = useAppStore((s) => s.focusSessions);
   const pendingSyncCount = useAppStore((s) => s.pendingSyncCount);
-  const apiUrl = useAppStore((s) => s.apiUrl);
-  const apiKey = useAppStore((s) => s.apiKey);
   const lastSyncedAt = useAppStore((s) => s.lastSyncedAt);
   const isSyncing = useAppStore((s) => s.isSyncing);
   const lastSyncMessage = useAppStore((s) => s.lastSyncMessage);
 
   const updateSettings = useAppStore((s) => s.updateSettings);
-  const saveSyncCredentials = useAppStore((s) => s.saveSyncCredentials);
   const syncNow = useAppStore((s) => s.syncNow);
   const seedSampleData = useAppStore((s) => s.seedSampleData);
   const clearSampleDataAction = useAppStore((s) => s.clearSampleDataAction);
@@ -63,8 +60,6 @@ export default function SettingsScreen() {
   const [isOnline, setIsOnline] = useState(true);
   const [notifTitleDraft, setNotifTitleDraft] = useState(settings.customNotifTitle);
   const [notifBodyDraft, setNotifBodyDraft] = useState(settings.customNotifBody);
-  const [apiUrlDraft, setApiUrlDraft] = useState(apiUrl);
-  const [apiKeyDraft, setApiKeyDraft] = useState(apiKey);
   const [otaMessage, setOtaMessage] = useState<string | null>(null);
   const [otaChecking, setOtaChecking] = useState(false);
   const [testNoticeStatus, setTestNoticeStatus] = useState<string | null>(null);
@@ -73,11 +68,6 @@ export default function SettingsScreen() {
     setNotifTitleDraft(settings.customNotifTitle);
     setNotifBodyDraft(settings.customNotifBody);
   }, [settings.customNotifTitle, settings.customNotifBody]);
-
-  useEffect(() => {
-    setApiUrlDraft(apiUrl);
-    setApiKeyDraft(apiKey);
-  }, [apiUrl, apiKey]);
 
   useEffect(() => {
     const unsub = NetInfo.addEventListener((state) => {
@@ -131,7 +121,6 @@ export default function SettingsScreen() {
   };
 
   const handleSyncPress = async () => {
-    await saveSyncCredentials(apiUrlDraft, apiKeyDraft);
     await syncNow();
   };
 
@@ -604,47 +593,6 @@ export default function SettingsScreen() {
               </Text>
             </Text>
           </View>
-
-          <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
-            Sync API Base URL
-          </Text>
-          <TextInput
-            value={apiUrlDraft}
-            onChangeText={setApiUrlDraft}
-            autoCapitalize="none"
-            autoCorrect={false}
-            placeholder="https://your-api.vercel.app"
-            placeholderTextColor={palette.textMuted}
-            style={[
-              styles.input,
-              {
-                backgroundColor: palette.canvas,
-                borderColor: palette.border,
-                color: palette.textPrimary,
-              },
-            ]}
-          />
-
-          <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
-            Secret API Key (x-api-key)
-          </Text>
-          <TextInput
-            value={apiKeyDraft}
-            onChangeText={setApiKeyDraft}
-            autoCapitalize="none"
-            autoCorrect={false}
-            secureTextEntry
-            placeholder="SYNC_API_KEY"
-            placeholderTextColor={palette.textMuted}
-            style={[
-              styles.input,
-              {
-                backgroundColor: palette.canvas,
-                borderColor: palette.border,
-                color: palette.textPrimary,
-              },
-            ]}
-          />
 
           <Pressable
             onPress={() => void handleSyncPress()}
