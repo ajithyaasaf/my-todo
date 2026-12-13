@@ -26,6 +26,14 @@ export function createApp(deps: AppDependencies = {}) {
     })
   );
 
+  app.get('/', (c) =>
+    c.json({
+      ok: true,
+      service: 'FocusFlow API',
+      health: '/health',
+    })
+  );
+
   app.get('/health', async (c) => {
     try {
       const db = getDbInstance();

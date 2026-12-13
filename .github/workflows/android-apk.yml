@@ -1,0 +1,103 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/android-apk.yml'
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android-apk:
+    name: Build FocusFlow Preview APK
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: mobile
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Check EAS configuration & secrets
+        id: precheck
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EXPO_PUBLIC_SYNC_API_KEY: ${{ secrets.EXPO_PUBLIC_SYNC_API_KEY }}
+        run: |
+          has_project_id=$(node -e "const cfg = require('./app.json'); process.stdout.write(cfg.expo?.extra?.eas?.projectId ? 'true' : 'false');")
+          if [ -z "$EXPO_TOKEN" ] || [ -z "$EXPO_PUBLIC_SYNC_API_KEY" ] || [ "$has_project_id" != "true" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              echo "::error::Missing EXPO_TOKEN, EXPO_PUBLIC_SYNC_API_KEY secret, or expo.extra.eas.projectId in mobile/app.json."
+              exit 1
+            else
+              echo "::notice::Skipping APK build until EXPO_TOKEN, EXPO_PUBLIC_SYNC_API_KEY secrets, and eas init (projectId) are configured."
+              exit 0
+            fi
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Java 17 (Temurin)
+        if: steps.precheck.outputs.ready == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        if: steps.precheck.outputs.ready == 'true'
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Expo & EAS CLI
+        if: steps.precheck.outputs.ready == 'true'
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Install dependencies
+        if: steps.precheck.outputs.ready == 'true'
+        run: npm ci --legacy-peer-deps
+
+      - name: TypeScript & unit tests
+        if: steps.precheck.outputs.ready == 'true'
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Build Android APK on GitHub runner
+        if: steps.precheck.outputs.ready == 'true'
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EXPO_PUBLIC_API_URL: ${{ secrets.EXPO_PUBLIC_API_URL || 'https://focusflow-api-theta.vercel.app' }}
+          EXPO_PUBLIC_SYNC_API_KEY: ${{ secrets.EXPO_PUBLIC_SYNC_API_KEY }}
+        run: |
+          eas build \
+            --platform android \
+            --profile preview \
+            --local \
+            --non-interactive \
+            --output ./focusflow-preview.apk
+
+      - name: Upload APK artifact
+        if: steps.precheck.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: focusflow-preview-apk
+          path: mobile/focusflow-preview.apk
+          retention-days: 30

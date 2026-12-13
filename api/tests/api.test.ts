@@ -32,6 +32,20 @@ function createMockDb(options?: { failHealth?: boolean }) {
 }
 
 describe('FocusFlow API', () => {
+  it('returns service status from GET /', async () => {
+    const { mockDb } = createMockDb();
+    const app = createApp({
+      getDb: () => mockDb,
+      getApiKey: () => 'test-secret',
+    });
+
+    const res = await app.request('/');
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.ok).toBe(true);
+    expect(body.service).toBe('FocusFlow API');
+  });
+
   it('returns healthy status from GET /health when Neon responds', async () => {
     const { mockDb } = createMockDb();
     const app = createApp({
