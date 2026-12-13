@@ -1,0 +1,13 @@
+# Environment files (keep .env.example only)
+.env
+.env.*
+!.env.example
+
+# Dependencies & build outputs
+node_modules/
+dist/
+.expo/
+web-build/
+*.tsbuildinfo
+*.log
+.DS_Store
