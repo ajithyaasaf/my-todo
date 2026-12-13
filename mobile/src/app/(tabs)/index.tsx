@@ -10,6 +10,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import {
+  AlertTriangle,
   CheckCircle2,
   ChevronDown,
   Clock,
@@ -49,6 +50,10 @@ export default function FocusScreen() {
   const timerSnapshot = useAppStore((s) => s.timerSnapshot);
   const zenMode = useAppStore((s) => s.zenMode);
   const completionNotice = useAppStore((s) => s.completionNotice);
+  const notificationWarning = useAppStore((s) => s.notificationWarning);
+  const requestOrOpenNotificationSettings = useAppStore(
+    (s) => s.requestOrOpenNotificationSettings
+  );
 
   const setTimerMode = useAppStore((s) => s.setTimerMode);
   const setSelectedMinutes = useAppStore((s) => s.setSelectedMinutes);
@@ -194,6 +199,33 @@ export default function FocusScreen() {
               />
             </View>
           </View>
+        )}
+
+        {notificationWarning && !zenMode && (
+          <Pressable
+            onPress={() => void requestOrOpenNotificationSettings()}
+            style={[
+              styles.noticeBanner,
+              {
+                backgroundColor: palette.warningSoft,
+                borderColor: palette.warning,
+              },
+            ]}
+          >
+            <View style={[styles.noticeLeft, { flex: 1 }]}>
+              <AlertTriangle size={18} color={palette.warning} />
+              <Text
+                style={{
+                  fontSize: 12,
+                  fontWeight: '600',
+                  color: palette.textPrimary,
+                  flex: 1,
+                }}
+              >
+                {notificationWarning}
+              </Text>
+            </View>
+          </Pressable>
         )}
 
         {completionNotice && !zenMode && (

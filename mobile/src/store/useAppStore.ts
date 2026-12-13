@@ -31,11 +31,15 @@ import type {
   TaskRecord,
   UserSettingsRecord,
 } from '../db/schema';
+import { AppState as RNAppState } from 'react-native';
 import {
   cancelScheduledNotification,
   configureNotificationHandler,
+  ensureNotificationPermissions,
+  openAppNotificationSettings,
   scheduleFocusEndNotification,
   setupNotificationChannels,
+  triggerForegroundCompletionAlert,
 } from '../services/notifications';
 import { runTwoWaySync, type SyncRunResult } from '../services/sync';
 import {
@@ -69,12 +73,14 @@ interface AppState {
   timerSnapshot: TimerSnapshot;
   zenMode: boolean;
   completionNotice: string | null;
+  notificationWarning: string | null;
 
   // Lifecycle & data loading
   hydrateApp: () => Promise<void>;
   refreshData: () => Promise<void>;
   reconcileOnForeground: () => Promise<void>;
   tickTimer: () => Promise<void>;
+  requestOrOpenNotificationSettings: () => Promise<void>;
 
   // Focus controls
   setTimerMode: (mode: 'countdown' | 'stopwatch') => void;
@@ -183,9 +189,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   timerSnapshot: DEFAULT_SNAPSHOT,
   zenMode: false,
   completionNotice: null,
+  notificationWarning: null,
 
   hydrateApp: async () => {
     configureNotificationHandler();
+    const perm = await ensureNotificationPermissions();
     await setupNotificationChannels();
     await bootstrapLocalDatabase();
 
@@ -241,9 +249,30 @@ export const useAppStore = create<AppState>((set, get) => ({
             progress: 0,
             isExpired: false,
           },
+      notificationWarning: perm.granted
+        ? null
+        : perm.canAskAgain
+        ? 'Notifications are off. Tap to enable focus completion alerts.'
+        : 'Notifications are blocked in Android Settings. Tap to enable.',
     });
 
     await get().reconcileOnForeground();
+  },
+
+  requestOrOpenNotificationSettings: async () => {
+    const perm = await ensureNotificationPermissions();
+    if (perm.granted) {
+      await setupNotificationChannels();
+      set({ notificationWarning: null });
+      return;
+    }
+    if (!perm.canAskAgain) {
+      await openAppNotificationSettings();
+    }
+    set({
+      notificationWarning:
+        'Notifications are blocked in Android Settings. Enable them to hear timer alerts.',
+    });
   },
 
   refreshData: async () => {
@@ -305,6 +334,23 @@ export const useAppStore = create<AppState>((set, get) => ({
 
         await clearActiveTimerRecord();
         const selectedMin = get().selectedMinutes;
+        const { settings, subjects } = get();
+        const isForegroundFreshExpiry =
+          RNAppState.currentState === 'active' && now - endedAt < 5000;
+
+        if (isForegroundFreshExpiry) {
+          const subjName =
+            subjects.find((s) => s.id === activeTimer.subjectId)?.name ?? 'Study';
+          void triggerForegroundCompletionAlert({
+            soundKey: settings.soundKey,
+            vibrationEnabled: settings.vibrationEnabled,
+            titleTemplate: settings.customNotifTitle,
+            bodyTemplate: settings.customNotifBody,
+            durationMinutes: plannedMinutes,
+            subjectName: subjName,
+          });
+        }
+
         set({
           activeTimer: null,
           zenMode: false,
@@ -415,7 +461,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           const subjName =
             get().subjects.find((s) => s.id === updated.subjectId)?.name ?? 'Study';
           const s = get().settings;
-          notificationId = await scheduleFocusEndNotification({
+          const scheduled = await scheduleFocusEndNotification({
             targetEndTimeMs: updated.targetEndTime,
             soundKey: s.soundKey,
             vibrationEnabled: s.vibrationEnabled,
@@ -424,6 +470,8 @@ export const useAppStore = create<AppState>((set, get) => ({
             durationMinutes: Math.round(updated.plannedSeconds / 60),
             subjectName: subjName,
           });
+          notificationId = scheduled.id;
+          set({ notificationWarning: scheduled.error ?? null });
         }
         const persisted = { ...updated, notificationId };
         await saveActiveTimerRecord(persisted);
@@ -499,7 +547,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       timerMode === 'countdown' ? now + plannedSeconds * 1000 : null;
 
     const subjectName = subjects.find((s) => s.id === subjectId)?.name ?? 'Study';
-    const notificationId =
+    const scheduled =
       timerMode === 'countdown' && targetEndTime
         ? await scheduleFocusEndNotification({
             targetEndTimeMs: targetEndTime,
@@ -510,7 +558,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             durationMinutes: selectedMinutes,
             subjectName,
           })
-        : null;
+        : { id: null, error: undefined };
 
     const nextTimer: ActiveTimerState = {
       id: 'current',
@@ -522,7 +570,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       targetEndTime,
       pausedAt: null,
       accumulatedPausedMs: 0,
-      notificationId,
+      notificationId: scheduled.id,
       status: 'running',
     };
 
@@ -530,6 +578,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       activeTimer: nextTimer,
       completionNotice: null,
+      notificationWarning: scheduled.error ?? null,
       timerSnapshot: computeTimerSnapshot(nextTimer, now),
     });
   },
@@ -559,7 +608,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (resumed.mode === 'countdown' && resumed.targetEndTime) {
       const subjName =
         subjects.find((s) => s.id === resumed.subjectId)?.name ?? 'Study';
-      notificationId = await scheduleFocusEndNotification({
+      const scheduled = await scheduleFocusEndNotification({
         targetEndTimeMs: resumed.targetEndTime,
         soundKey: settings.soundKey,
         vibrationEnabled: settings.vibrationEnabled,
@@ -568,6 +617,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         durationMinutes: Math.round(resumed.plannedSeconds / 60),
         subjectName: subjName,
       });
+      notificationId = scheduled.id;
+      set({ notificationWarning: scheduled.error ?? null });
     }
 
     const persisted = { ...resumed, notificationId };
@@ -595,7 +646,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     ) {
       const subjName =
         subjects.find((s) => s.id === extended.subjectId)?.name ?? 'Study';
-      notificationId = await scheduleFocusEndNotification({
+      const scheduled = await scheduleFocusEndNotification({
         targetEndTimeMs: extended.targetEndTime,
         soundKey: settings.soundKey,
         vibrationEnabled: settings.vibrationEnabled,
@@ -604,6 +655,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         durationMinutes: Math.round(extended.plannedSeconds / 60),
         subjectName: subjName,
       });
+      notificationId = scheduled.id;
+      set({ notificationWarning: scheduled.error ?? null });
     }
 
     const persisted = { ...extended, notificationId };

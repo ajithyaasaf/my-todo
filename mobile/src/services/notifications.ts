@@ -1,11 +1,13 @@
 import * as Notifications from 'expo-notifications';
-import { Platform } from 'react-native';
+import { Linking, Platform, Vibration } from 'react-native';
 import {
   formatNotificationText,
   getSilentChannelId,
   getSoundOption,
   SOUND_OPTIONS,
+  type SoundKey,
 } from '../constants/soundCatalog';
+import { previewSound } from './audioPreview';
 
 let handlerConfigured = false;
 
@@ -22,28 +24,73 @@ export function configureNotificationHandler() {
   });
 }
 
-export async function ensureNotificationPermissions(): Promise<boolean> {
+export async function getNotificationPermissionState(): Promise<{
+  granted: boolean;
+  canAskAgain: boolean;
+}> {
+  try {
+    const perm = await Notifications.getPermissionsAsync();
+    return {
+      granted: perm.status === 'granted',
+      canAskAgain: perm.canAskAgain ?? true,
+    };
+  } catch {
+    return { granted: false, canAskAgain: true };
+  }
+}
+
+export async function ensureNotificationPermissions(): Promise<{
+  granted: boolean;
+  canAskAgain: boolean;
+}> {
   try {
     const existing = await Notifications.getPermissionsAsync();
-    if (existing.status === 'granted') return true;
-    const requested = await Notifications.requestPermissionsAsync();
-    return requested.status === 'granted';
+    if (existing.status === 'granted') {
+      return { granted: true, canAskAgain: true };
+    }
+    const requested = await Notifications.requestPermissionsAsync({
+      ios: {
+        allowAlert: true,
+        allowBadge: true,
+        allowSound: true,
+      },
+    });
+    return {
+      granted: requested.status === 'granted',
+      canAskAgain: requested.canAskAgain ?? false,
+    };
   } catch {
-    return false;
+    return { granted: false, canAskAgain: false };
+  }
+}
+
+export async function openAppNotificationSettings(): Promise<void> {
+  try {
+    await Linking.openSettings();
+  } catch {
+    // Ignore if OS settings intent cannot open
   }
 }
 
 export async function setupNotificationChannels(): Promise<void> {
   if (Platform.OS !== 'android') return;
 
+  const audioAttributes = {
+    usage: Notifications.AndroidAudioUsage.NOTIFICATION,
+    contentType: Notifications.AndroidAudioContentType.SONIFICATION,
+  };
+
   for (const sound of SOUND_OPTIONS) {
     await Notifications.setNotificationChannelAsync(sound.channelId, {
       name: `Focus Complete (${sound.label})`,
       importance: Notifications.AndroidImportance.MAX,
       sound: sound.fileName,
-      vibrationPattern: [0, 250, 200, 250],
+      audioAttributes,
+      vibrationPattern: [0, 300, 200, 300],
       enableVibrate: true,
+      enableLights: true,
       lightColor: '#4F46E5',
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
     });
 
     await Notifications.setNotificationChannelAsync(
@@ -52,9 +99,12 @@ export async function setupNotificationChannels(): Promise<void> {
         name: `Focus Complete (${sound.label}, No Vibrate)`,
         importance: Notifications.AndroidImportance.MAX,
         sound: sound.fileName,
+        audioAttributes,
         enableVibrate: false,
         vibrationPattern: [0],
+        enableLights: true,
         lightColor: '#4F46E5',
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
       }
     );
   }
@@ -84,12 +134,21 @@ export async function scheduleFocusEndNotification(params: {
   bodyTemplate: string;
   durationMinutes: number;
   subjectName: string;
-}): Promise<string | null> {
-  const granted = await ensureNotificationPermissions();
-  if (!granted) return null;
+}): Promise<{ id: string | null; error?: string }> {
+  const perm = await ensureNotificationPermissions();
+  if (!perm.granted) {
+    return {
+      id: null,
+      error: perm.canAskAgain
+        ? 'Notification permission was denied. Tap to grant permission.'
+        : 'Notifications are blocked in Android Settings. Tap to open Settings and enable Notifications.',
+    };
+  }
+
+  await setupNotificationChannels();
 
   if (params.targetEndTimeMs <= Date.now() + 1000) {
-    return null;
+    return { id: null };
   }
 
   const sound = getSoundOption(params.soundKey);
@@ -109,19 +168,70 @@ export async function scheduleFocusEndNotification(params: {
         title,
         body,
         sound: sound.fileName,
-        vibrate: params.vibrationEnabled ? [0, 250, 200, 250] : undefined,
+        vibrate: params.vibrationEnabled ? [0, 300, 200, 300] : undefined,
         priority: Notifications.AndroidNotificationPriority.MAX,
+        autoDismiss: true,
         data: { type: 'focus_complete', soundKey: sound.key },
       },
       trigger: {
         type: Notifications.SchedulableTriggerInputTypes.DATE,
         date: new Date(params.targetEndTimeMs),
         channelId,
+        delivery: 'alarmClock',
       },
     });
-    return id;
+    return { id };
+  } catch (err) {
+    return {
+      id: null,
+      error:
+        err instanceof Error
+          ? `Could not schedule focus alarm: ${err.message}`
+          : 'Could not schedule focus alarm.',
+    };
+  }
+}
+
+export async function triggerForegroundCompletionAlert(params: {
+  soundKey: string;
+  vibrationEnabled: boolean;
+  titleTemplate: string;
+  bodyTemplate: string;
+  durationMinutes: number;
+  subjectName: string;
+}): Promise<void> {
+  const sound = getSoundOption(params.soundKey);
+  if (params.vibrationEnabled && Platform.OS !== 'web') {
+    Vibration.vibrate([0, 300, 200, 300]);
+  }
+  await previewSound(sound.key as SoundKey);
+
+  try {
+    const perm = await getNotificationPermissionState();
+    if (!perm.granted) return;
+    await setupNotificationChannels();
+    const channelId = resolveChannelId(params.soundKey, params.vibrationEnabled);
+    const title = formatNotificationText(params.titleTemplate, {
+      durationMinutes: params.durationMinutes,
+      subjectName: params.subjectName,
+    });
+    const body = formatNotificationText(params.bodyTemplate, {
+      durationMinutes: params.durationMinutes,
+      subjectName: params.subjectName,
+    });
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title,
+        body,
+        sound: sound.fileName,
+        vibrate: params.vibrationEnabled ? [0, 300, 200, 300] : undefined,
+        priority: Notifications.AndroidNotificationPriority.MAX,
+        data: { type: 'focus_complete_fg', soundKey: sound.key },
+      },
+      trigger: Platform.OS === 'android' ? { channelId } : null,
+    });
   } catch {
-    return null;
+    // Sound + vibration already fired in foreground
   }
 }
 
@@ -133,11 +243,11 @@ export async function sendTestNotificationIn3Seconds(params: {
   durationMinutes: number;
   subjectName: string;
 }): Promise<{ ok: boolean; error?: string }> {
-  const granted = await ensureNotificationPermissions();
-  if (!granted) {
+  const perm = await ensureNotificationPermissions();
+  if (!perm.granted) {
     return {
       ok: false,
-      error: 'Notification permission is denied. Please enable notifications in OS settings.',
+      error: 'Notification permission is denied. Enable Notifications in Android Settings.',
     };
   }
 
@@ -160,15 +270,15 @@ export async function sendTestNotificationIn3Seconds(params: {
         title,
         body,
         sound: sound.fileName,
-        vibrate: params.vibrationEnabled ? [0, 250, 200, 250] : undefined,
+        vibrate: params.vibrationEnabled ? [0, 300, 200, 300] : undefined,
         priority: Notifications.AndroidNotificationPriority.MAX,
         data: { type: 'focus_test', soundKey: sound.key },
       },
       trigger: {
-        type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
-        seconds: 3,
-        repeats: false,
+        type: Notifications.SchedulableTriggerInputTypes.DATE,
+        date: new Date(Date.now() + 3500),
         channelId,
+        delivery: 'alarmClock',
       },
     });
     return { ok: true };
