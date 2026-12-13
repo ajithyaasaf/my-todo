@@ -27,15 +27,38 @@ export function configureNotificationHandler() {
 export async function getNotificationPermissionState(): Promise<{
   granted: boolean;
   canAskAgain: boolean;
+  exactAlarmGranted: boolean;
 }> {
   try {
     const perm = await Notifications.getPermissionsAsync();
+    let exactAlarmGranted = true;
+    if (Platform.OS === 'android') {
+      try {
+        const exact = await Notifications.getExactAlarmPermissionsAsync();
+        exactAlarmGranted = exact.granted;
+      } catch {
+        exactAlarmGranted = true;
+      }
+    }
     return {
       granted: perm.status === 'granted',
       canAskAgain: perm.canAskAgain ?? true,
+      exactAlarmGranted,
     };
   } catch {
-    return { granted: false, canAskAgain: true };
+    return { granted: false, canAskAgain: true, exactAlarmGranted: false };
+  }
+}
+
+export async function ensureExactAlarmPermission(): Promise<boolean> {
+  if (Platform.OS !== 'android') return true;
+  try {
+    const current = await Notifications.getExactAlarmPermissionsAsync();
+    if (current.granted) return true;
+    const requested = await Notifications.requestExactAlarmPermissionsAsync();
+    return requested.granted;
+  } catch {
+    return false;
   }
 }
 
@@ -145,10 +168,15 @@ export async function scheduleFocusEndNotification(params: {
     };
   }
 
+  const fullState = await getNotificationPermissionState();
+  const exactWarning = !fullState.exactAlarmGranted
+    ? 'Exact Alarm permission is off. Tap here to allow "Alarms & reminders" so background timer alerts fire on time.'
+    : undefined;
+
   await setupNotificationChannels();
 
   if (params.targetEndTimeMs <= Date.now() + 1000) {
-    return { id: null };
+    return { id: null, error: exactWarning };
   }
 
   const sound = getSoundOption(params.soundKey);
@@ -177,10 +205,10 @@ export async function scheduleFocusEndNotification(params: {
         type: Notifications.SchedulableTriggerInputTypes.DATE,
         date: new Date(params.targetEndTimeMs),
         channelId,
-        delivery: 'alarmClock',
+        delivery: fullState.exactAlarmGranted ? 'alarmClock' : 'bestEffort',
       },
     });
-    return { id };
+    return { id, error: exactWarning };
   } catch (err) {
     return {
       id: null,

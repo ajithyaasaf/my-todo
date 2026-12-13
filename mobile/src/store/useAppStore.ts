@@ -35,7 +35,9 @@ import { AppState as RNAppState } from 'react-native';
 import {
   cancelScheduledNotification,
   configureNotificationHandler,
+  ensureExactAlarmPermission,
   ensureNotificationPermissions,
+  getNotificationPermissionState,
   openAppNotificationSettings,
   scheduleFocusEndNotification,
   setupNotificationChannels,
@@ -195,6 +197,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     configureNotificationHandler();
     const perm = await ensureNotificationPermissions();
     await setupNotificationChannels();
+    const fullState = await getNotificationPermissionState();
     await bootstrapLocalDatabase();
 
     const [subjList, taskList, sessList, settingsRow, syncMeta, pending, activeRow] =
@@ -249,11 +252,13 @@ export const useAppStore = create<AppState>((set, get) => ({
             progress: 0,
             isExpired: false,
           },
-      notificationWarning: perm.granted
-        ? null
-        : perm.canAskAgain
-        ? 'Notifications are off. Tap to enable focus completion alerts.'
-        : 'Notifications are blocked in Android Settings. Tap to enable.',
+      notificationWarning: !perm.granted
+        ? perm.canAskAgain
+          ? 'Notifications are off. Tap to enable focus completion alerts.'
+          : 'Notifications are blocked in Android Settings. Tap to enable.'
+        : !fullState.exactAlarmGranted
+        ? 'Exact Alarm permission is off. Tap to allow "Alarms & reminders".'
+        : null,
     });
 
     await get().reconcileOnForeground();
@@ -261,18 +266,28 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   requestOrOpenNotificationSettings: async () => {
     const perm = await ensureNotificationPermissions();
-    if (perm.granted) {
-      await setupNotificationChannels();
-      set({ notificationWarning: null });
+    if (!perm.granted) {
+      if (!perm.canAskAgain) {
+        await openAppNotificationSettings();
+      }
+      set({
+        notificationWarning:
+          'Notifications are blocked in Android Settings. Enable them to hear timer alerts.',
+      });
       return;
     }
-    if (!perm.canAskAgain) {
-      await openAppNotificationSettings();
+
+    await setupNotificationChannels();
+    const exactOk = await ensureExactAlarmPermission();
+    if (!exactOk) {
+      set({
+        notificationWarning:
+          'Exact Alarm permission is off. Tap to allow "Alarms & reminders".',
+      });
+      return;
     }
-    set({
-      notificationWarning:
-        'Notifications are blocked in Android Settings. Enable them to hear timer alerts.',
-    });
+
+    set({ notificationWarning: null });
   },
 
   refreshData: async () => {
@@ -305,6 +320,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   reconcileOnForeground: async () => {
+    const permState = await getNotificationPermissionState();
+    if (permState.granted && permState.exactAlarmGranted) {
+      if (get().notificationWarning) {
+        set({ notificationWarning: null });
+      }
+    }
+
     const { activeTimer } = get();
     if (!activeTimer) return;
     const now = Date.now();
