@@ -11,11 +11,9 @@ export interface AppDependencies {
   getApiKey?: () => string | undefined;
 }
 
-export function createApp(deps: AppDependencies = {}) {
+export function configureApp(app: Hono, deps: AppDependencies = {}) {
   const getDbInstance = deps.getDb ?? (() => getDb());
   const getApiKey = deps.getApiKey ?? (() => process.env.SYNC_API_KEY);
-
-  const app = new Hono();
 
   app.use(
     '*',
@@ -75,4 +73,8 @@ export function createApp(deps: AppDependencies = {}) {
   });
 
   return app;
+}
+
+export function createApp(deps: AppDependencies = {}) {
+  return configureApp(new Hono(), deps);
 }

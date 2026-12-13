@@ -1,5 +1,7 @@
-import { createApp } from './createApp.js';
+import { Hono } from 'hono';
+import { configureApp } from './createApp.js';
 
-const app = createApp();
+const app = new Hono();
+configureApp(app);
 
 export default app;
