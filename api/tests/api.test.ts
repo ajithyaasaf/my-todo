@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createApp } from '../src/app.js';
+import { createApp } from '../src/createApp.js';
 import type { Database } from '../src/db/index.js';
 import { buildAnalyticsSummary } from '../src/services/analyticsService.js';
 
