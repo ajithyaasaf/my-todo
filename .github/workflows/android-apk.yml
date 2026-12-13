@@ -59,9 +59,12 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK
+      - name: Accept Android SDK licenses
         if: steps.precheck.outputs.ready == 'true'
-        uses: android-actions/setup-android@v3
+        run: |
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "Using Android SDK at $SDK_DIR"
+          yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
 
       - name: Setup Expo & EAS CLI
         if: steps.precheck.outputs.ready == 'true'
@@ -83,6 +86,8 @@ jobs:
       - name: Build Android APK on GitHub runner
         if: steps.precheck.outputs.ready == 'true'
         env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           EXPO_PUBLIC_API_URL: ${{ secrets.EXPO_PUBLIC_API_URL || 'https://focusflow-api-theta.vercel.app' }}
           EXPO_PUBLIC_SYNC_API_KEY: ${{ secrets.EXPO_PUBLIC_SYNC_API_KEY }}
