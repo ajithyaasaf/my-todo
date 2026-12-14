@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -9,7 +9,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import {
   Calendar,
   Check,
@@ -49,6 +49,13 @@ export default function TasksScreen() {
   );
   const addSubject = useAppStore((s) => s.addSubject);
   const removeSubject = useAppStore((s) => s.removeSubject);
+  const reconcileOnForeground = useAppStore((s) => s.reconcileOnForeground);
+
+  useFocusEffect(
+    useCallback(() => {
+      void reconcileOnForeground();
+    }, [reconcileOnForeground])
+  );
 
   const subjectMap = useMemo(
     () => new Map(subjects.map((s) => [s.id, s])),

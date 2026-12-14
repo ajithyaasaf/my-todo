@@ -377,6 +377,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             });
           }
 
+          await get().refreshData();
           set({
             activeTimer: null,
             zenMode: false,
@@ -389,7 +390,6 @@ export const useAppStore = create<AppState>((set, get) => ({
               isExpired: false,
             },
           });
-          await get().refreshData();
           get().scheduleAutoSync(800);
         } finally {
           finalizingLock = false;

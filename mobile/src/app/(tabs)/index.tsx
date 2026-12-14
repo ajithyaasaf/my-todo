@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   Alert,
   Pressable,
@@ -8,6 +8,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import {
   AlertTriangle,
@@ -68,6 +69,13 @@ export default function FocusScreen() {
   const extendFocusMinutes = useAppStore((s) => s.extendFocusMinutes);
   const finishFocusEarly = useAppStore((s) => s.finishFocusEarly);
   const discardFocus = useAppStore((s) => s.discardFocus);
+  const reconcileOnForeground = useAppStore((s) => s.reconcileOnForeground);
+
+  useFocusEffect(
+    useCallback(() => {
+      void reconcileOnForeground();
+    }, [reconcileOnForeground])
+  );
 
   const activeSubject = useMemo(
     () =>

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Dimensions,
   Pressable,
@@ -8,6 +8,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from 'expo-router';
 import { BarChart, LineChart, PieChart } from 'react-native-gifted-charts';
 import {
   CheckCircle2,
@@ -29,6 +30,7 @@ import {
   formatMinutesLabel,
   formatSecondsShort,
   formatTimeOfDay,
+  parseLocalDateKey,
   toLocalDateKey,
 } from '../../utils/time';
 
@@ -39,16 +41,55 @@ const PERIODS: Array<{ key: AnalyticsPeriod; label: string }> = [
   { key: 'yearly', label: 'Yearly' },
 ];
 
+function formatChartPointTitle(period: AnalyticsPeriod, key: string): string {
+  if (period === 'daily') {
+    const hour = Number(key);
+    const start = new Date(2026, 0, 1, hour, 0, 0);
+    const end = new Date(2026, 0, 1, hour + 1, 0, 0);
+    const fmt = (d: Date) =>
+      d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    return `${fmt(start)} – ${fmt(end)}`;
+  }
+
+  if (period === 'yearly') {
+    const [yearStr, monthStr] = key.split('-');
+    const d = new Date(Number(yearStr), Number(monthStr) - 1, 1);
+    return d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  }
+
+  const d = parseLocalDateKey(key);
+  return d.toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
 export default function AnalyticsScreen() {
   const palette = useThemePalette();
   const [period, setPeriod] = useState<AnalyticsPeriod>('weekly');
-  const [anchorDateKey, setAnchorDateKey] = useState(() => toLocalDateKey(Date.now()));
+  const lastTodayKeyRef = useRef(toLocalDateKey(Date.now()));
+  const [anchorDateKey, setAnchorDateKey] = useState(() => lastTodayKeyRef.current);
   const [selectedSubjectIdx, setSelectedSubjectIdx] = useState<number | null>(null);
+  const [selectedPointIdx, setSelectedPointIdx] = useState<number | null>(null);
 
   const focusSessions = useAppStore((s) => s.focusSessions);
   const tasks = useAppStore((s) => s.tasks);
   const subjects = useAppStore((s) => s.subjects);
   const settings = useAppStore((s) => s.settings);
+  const reconcileOnForeground = useAppStore((s) => s.reconcileOnForeground);
+
+  useFocusEffect(
+    useCallback(() => {
+      void reconcileOnForeground();
+      const currentTodayKey = toLocalDateKey(Date.now());
+      if (currentTodayKey !== lastTodayKeyRef.current) {
+        const previousTodayKey = lastTodayKeyRef.current;
+        lastTodayKeyRef.current = currentTodayKey;
+        setAnchorDateKey((cur) => (cur === previousTodayKey ? currentTodayKey : cur));
+      }
+    }, [reconcileOnForeground])
+  );
 
   const snapshot = useMemo(
     () =>
@@ -77,17 +118,28 @@ export default function AnalyticsScreen() {
 
   const barData = useMemo(
     () =>
-      snapshot.series.map((p) => ({
-        value: p.minutes,
-        label: p.label,
-        frontColor: p.minutes >= snapshot.dailyGoalMin && period === 'weekly'
-          ? palette.accent
-          : '#6366F1',
-        gradientColor: '#38BDF8',
-        showGradient: p.minutes > 0,
-      })),
-    [snapshot.series, snapshot.dailyGoalMin, period, palette.accent]
+      snapshot.series.map((p, idx) => {
+        const isSelected = selectedPointIdx === idx;
+        const meetsGoal = p.minutes >= snapshot.dailyGoalMin && period === 'weekly';
+        return {
+          value: p.minutes,
+          label: p.label,
+          frontColor: isSelected
+            ? palette.warning
+            : meetsGoal
+            ? palette.accent
+            : '#6366F1',
+          gradientColor: isSelected ? '#FBBF24' : '#38BDF8',
+          showGradient: p.minutes > 0,
+          onPress: () =>
+            setSelectedPointIdx((prev) => (prev === idx ? null : idx)),
+        };
+      }),
+    [snapshot.series, snapshot.dailyGoalMin, period, palette.accent, palette.warning, selectedPointIdx]
   );
+
+  const selectedPoint =
+    selectedPointIdx !== null ? snapshot.series[selectedPointIdx] ?? null : null;
 
   const lineData = useMemo(
     () =>
@@ -144,6 +196,7 @@ export default function AnalyticsScreen() {
                 onPress={() => {
                   setPeriod(item.key);
                   setSelectedSubjectIdx(null);
+                  setSelectedPointIdx(null);
                 }}
                 style={[
                   styles.segmentBtn,
@@ -167,9 +220,10 @@ export default function AnalyticsScreen() {
         {/* Date Navigator */}
         <View style={styles.dateNavRow}>
           <Pressable
-            onPress={() =>
-              setAnchorDateKey((cur) => shiftAnchorDate(period, cur, -1))
-            }
+            onPress={() => {
+              setSelectedPointIdx(null);
+              setAnchorDateKey((cur) => shiftAnchorDate(period, cur, -1));
+            }}
             style={[
               styles.navArrow,
               { backgroundColor: palette.card, borderColor: palette.border },
@@ -179,7 +233,10 @@ export default function AnalyticsScreen() {
           </Pressable>
 
           <Pressable
-            onPress={() => setAnchorDateKey(toLocalDateKey(Date.now()))}
+            onPress={() => {
+              setSelectedPointIdx(null);
+              setAnchorDateKey(toLocalDateKey(Date.now()));
+            }}
             style={styles.dateTitleWrap}
           >
             <Text style={[styles.dateTitle, { color: palette.textPrimary }]}>
@@ -188,9 +245,10 @@ export default function AnalyticsScreen() {
           </Pressable>
 
           <Pressable
-            onPress={() =>
-              setAnchorDateKey((cur) => shiftAnchorDate(period, cur, 1))
-            }
+            onPress={() => {
+              setSelectedPointIdx(null);
+              setAnchorDateKey((cur) => shiftAnchorDate(period, cur, 1));
+            }}
             style={[
               styles.navArrow,
               { backgroundColor: palette.card, borderColor: palette.border },
@@ -316,6 +374,7 @@ export default function AnalyticsScreen() {
 
           {period === 'monthly' ? (
             <LineChart
+              key={`line-${period}-${anchorDateKey}-${snapshot.totalFocusSeconds}`}
               data={lineData}
               width={chartWidth}
               height={175}
@@ -335,43 +394,108 @@ export default function AnalyticsScreen() {
               yAxisThickness={0}
               xAxisColor={palette.border}
               rulesColor={palette.borderSubtle}
+              pointerConfig={{
+                pointerStripHeight: 160,
+                pointerStripColor: palette.border,
+                pointerStripWidth: 1.5,
+                pointerColor: palette.accent,
+                radius: 5,
+                pointerLabelWidth: 135,
+                pointerLabelHeight: 46,
+                activatePointersOnLongPress: false,
+                autoAdjustPointerLabelPosition: true,
+                pointerLabelComponent: (items: Array<{ value?: number; label?: string }>, _sec: unknown, pointerIndex: number) => {
+                  const pt = snapshot.series[pointerIndex];
+                  const mins = items[0]?.value ?? pt?.minutes ?? 0;
+                  const title = pt ? formatChartPointTitle('monthly', pt.key) : '';
+                  return (
+                    <View
+                      style={{
+                        backgroundColor: palette.cardElevated,
+                        borderColor: palette.border,
+                        borderWidth: 1,
+                        borderRadius: 10,
+                        paddingHorizontal: 10,
+                        paddingVertical: 6,
+                      }}
+                    >
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: palette.textPrimary }}>
+                        {title}
+                      </Text>
+                      <Text style={{ fontSize: 11, fontWeight: '600', color: palette.accentText }}>
+                        {formatMinutesLabel(mins)}
+                      </Text>
+                    </View>
+                  );
+                },
+              }}
               isAnimated
             />
           ) : (
-            <BarChart
-              data={barData}
-              width={chartWidth}
-              height={175}
-              maxValue={maxSeriesMinutes}
-              noOfSections={3}
-              barWidth={
-                period === 'weekly' ? 24 : period === 'yearly' ? 16 : 8
-              }
-              spacing={
-                period === 'weekly' ? 18 : period === 'yearly' ? 10 : 5
-              }
-              initialSpacing={period === 'weekly' ? 12 : 6}
-              barBorderRadius={5}
-              frontColor={palette.accent}
-              yAxisTextStyle={{ color: palette.textMuted, fontSize: 10 }}
-              xAxisLabelTextStyle={{
-                color: palette.textMuted,
-                fontSize: 10,
-                width: period === 'daily' ? 24 : 30,
-              }}
-              yAxisThickness={0}
-              xAxisColor={palette.border}
-              rulesColor={palette.borderSubtle}
-              showReferenceLine1={period === 'weekly'}
-              referenceLine1Position={snapshot.dailyGoalMin}
-              referenceLine1Config={{
-                color: palette.warning,
-                thickness: 1.5,
-                dashWidth: 5,
-                dashGap: 4,
-              }}
-              isAnimated
-            />
+            <>
+              <BarChart
+                key={`bar-${period}-${anchorDateKey}-${snapshot.totalFocusSeconds}`}
+                data={barData}
+                width={chartWidth}
+                height={175}
+                maxValue={maxSeriesMinutes}
+                noOfSections={3}
+                barWidth={
+                  period === 'weekly' ? 24 : period === 'yearly' ? 16 : 8
+                }
+                spacing={
+                  period === 'weekly' ? 18 : period === 'yearly' ? 10 : 5
+                }
+                initialSpacing={period === 'weekly' ? 12 : 6}
+                barBorderRadius={5}
+                frontColor={palette.accent}
+                yAxisTextStyle={{ color: palette.textMuted, fontSize: 10 }}
+                xAxisLabelTextStyle={{
+                  color: palette.textMuted,
+                  fontSize: 10,
+                  width: period === 'daily' ? 24 : 30,
+                }}
+                yAxisThickness={0}
+                xAxisColor={palette.border}
+                rulesColor={palette.borderSubtle}
+                showReferenceLine1={period === 'weekly'}
+                referenceLine1Position={snapshot.dailyGoalMin}
+                referenceLine1Config={{
+                  color: palette.warning,
+                  thickness: 1.5,
+                  dashWidth: 5,
+                  dashGap: 4,
+                }}
+                isAnimated
+              />
+
+              <View
+                style={[
+                  styles.calloutPill,
+                  {
+                    marginTop: 10,
+                    alignSelf: 'flex-start',
+                    backgroundColor: selectedPoint
+                      ? palette.accentSoft
+                      : palette.cardElevated,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: '600',
+                    color: selectedPoint
+                      ? palette.accentText
+                      : palette.textMuted,
+                  }}
+                >
+                  {selectedPoint
+                    ? `${formatChartPointTitle(period, selectedPoint.key)} • ${formatMinutesLabel(selectedPoint.minutes)} (${selectedPoint.minutes} min)`
+                    : 'Tap any bar to see exact focus time'}
+                </Text>
+              </View>
+            </>
           )}
         </View>
 

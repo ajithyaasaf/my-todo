@@ -2,6 +2,7 @@ import '../../global.css';
 import React, { useEffect, useRef } from 'react';
 import { ActivityIndicator, AppState, Text, View } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
+import * as Notifications from 'expo-notifications';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Stack } from 'expo-router';
@@ -41,7 +42,17 @@ export default function RootLayout() {
         void reconcileOnForeground();
       }
     });
-    return () => subscription.remove();
+    const notifSub = Notifications.addNotificationReceivedListener(() => {
+      void reconcileOnForeground();
+    });
+    const responseSub = Notifications.addNotificationResponseReceivedListener(() => {
+      void reconcileOnForeground();
+    });
+    return () => {
+      subscription.remove();
+      notifSub.remove();
+      responseSub.remove();
+    };
   }, [reconcileOnForeground]);
 
   useEffect(() => {
